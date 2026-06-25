@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>数字沙盘 - 植树前后对比系统 (升级版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Noto Sans SC', sans-serif; overflow: hidden; background: #0a0e1a; color: #e2e8f0; }
+        #canvas-container { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(148, 163, 184, 0.15); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+        }
+        /* 标记点样式 */
+        .terrain-marker { position: absolute; transform: translate(-50%, -100%); pointer-events: none; transition: opacity 0.5s; }
+        .marker-dot { width: 12px; height: 12px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 20px rgba(56, 189, 248, 0.6); animation: pulse 2s infinite; }
+        .marker-label {
+            position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); white-space: nowrap;
+            background: rgba(15, 23, 42, 0.9); padding: 6px 14px; border-radius: 8px; font-size: 13px; font-weight: 500;
+            border: 1px solid rgba(56, 189, 248, 0.3); opacity: 0; transition: opacity 0.3s, bottom 0.3s;
+        }
+        .terrain-marker:hover .marker-label { opacity: 1; bottom: 24px; }
+        @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.5); opacity: 0.5; } }
+        /* 加载屏样式 */
+        .loading-screen { position: fixed; inset: 0; background: #0a0e1a; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: opacity 0.8s; }
+        .loading-bar { width: 240px; height: 3px; background: rgba(148, 163, 184, 0.2); border-radius: 3px; overflow: hidden; margin-top: 24px; }
+        .loading-progress { height: 100%; width: 0%; background: linear-gradient(90deg, #38bdf8, #10b981); transition: width 0.3s; }
+        .scroll-hide::-webkit-scrollbar { display: none; }
+        .scroll-hide { -ms-overflow-style: none; scrollbar-width: none; }
+        /* 时间轴样式 */
+        .timeline-container { position: relative; }
+        .timeline-track { position: absolute; top: 50%; left: 0; right: 0; height: 3px; background: rgba(148, 163, 184, 0.2); border-radius: 3px; transform: translateY(-50%); }
+        .timeline-progress { position: absolute; top: 50%; left: 0; height: 3px; background: linear-gradient(90deg, #38bdf8, #10b981); border-radius: 3px; transform: translateY(-50%); transition: width 0.5s ease; }
+        .timeline-point { position: relative; z-index: 2; cursor: pointer; transition: all 0.3s ease; }
+        .timeline-point::before { content: ''; display: block; width: 16px; height: 16px; border-radius: 50%; background: #1e293b; border: 3px solid #64748b; margin: 0 auto 8px; transition: all 0.3s ease; }
+        .timeline-point.active::before { background: #10b981; border-color: #10b981; box-shadow: 0 0 20px rgba(16, 185, 129, 0.5); transform: scale(1.3); }
+        .timeline-point:hover::before { border-color: #38bdf8; transform: scale(1.2); }
+        .timeline-point .point-label { font-size: 11px; color: #94a3b8; text-align: center; transition: color 0.3s; white-space: nowrap; }
+        .timeline-point.active .point-label { color: #10b981; font-weight: 600; }
+        .phase-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 500; transition: all 0.5s; }
+        .phase-before { background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.3); }
+        .phase-after { background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); }
+        .metric-bar { height: 8px; background: rgba(148, 163, 184, 0.15); border-radius: 4px; overflow: hidden; position: relative; }
+        .metric-bar-fill { height: 100%; border-radius: 4px; transition: width 1s cubic-bezier(0.4, 0, 0.2, 1); position: relative; }
+        .growth-indicator { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; }
+        .growth-up { color: #10b981; }
+        .growth-down { color: #ef4444; }
+        .photo-placeholder { background: linear-gradient(135deg, rgba(30,41,59,0.8), rgba(15,23,42,0.9)); border: 1px dashed rgba(148,163,184,0.2); transition: all 0.3s; }
+        .photo-placeholder:hover { transform: translateY(-2px); border-color: #38bdf8; box-shadow: 0 4px 12px rgba(56,189,248,0.2); }
+        .photo-card { position: relative; border-radius: 12px; overflow: hidden; cursor: pointer; border: 1px solid rgba(148,163,184,0.12); transition: all 0.3s; background: rgba(15,23,42,0.6); }
+        .photo-card:hover { transform: translateY(-2px); border-color: rgba(56,189,248,0.4); box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
+        .photo-thumb { width: 100%; height: 108px; object-fit: cover; display: block; transition: transform 0.4s; }
+        .photo-card:hover .photo-thumb { transform: scale(1.05); }
+        .photo-overlay { position: absolute; inset: 0; background: linear-gradient(to top, rgba(10,14,26,0.92) 0%, rgba(10,14,26,0.2) 50%, transparent 100%); pointer-events: none; }
+        .photo-tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: 600; letter-spacing: 0.03em; }
+        .photo-lightbox { position: fixed; inset: 0; z-index: 9998; background: rgba(10,14,26,0.88); backdrop-filter: blur(12px); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: opacity 0.3s; }
+        .photo-lightbox.active { opacity: 1; pointer-events: auto; }
+        .lightbox-inner { max-width: 720px; width: 92%; max-height: 90vh; display: flex; flex-direction: column; }
+        .lightbox-img-wrap { position: relative; border-radius: 16px; overflow: hidden; border: 1px solid rgba(148,163,184,0.2); box-shadow: 0 24px 64px rgba(0,0,0,0.5); }
+        .lightbox-img { width: 100%; max-height: 52vh; object-fit: cover; display: block; }
+        .lightbox-info { margin-top: 16px; padding: 0 4px; }
+        .lightbox-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border-radius: 50%; background: rgba(15,23,42,0.85); border: 1px solid rgba(148,163,184,0.3); color: #e2e8f0; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s; z-index: 2; }
+        .lightbox-nav:hover { background: rgba(56,189,248,0.25); border-color: #38bdf8; color: #38bdf8; }
+        .lightbox-nav.prev { left: -52px; }
+        .lightbox-nav.next { right: -52px; }
+        .lightbox-close { position: absolute; top: -48px; right: 0; width: 36px; height: 36px; border-radius: 50%; background: rgba(15,23,42,0.85); border: 1px solid rgba(148,163,184,0.3); color: #94a3b8; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s; }
+        .lightbox-close:hover { background: rgba(239,68,68,0.2); border-color: #ef4444; color: #ef4444; }
+        .lightbox-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(15,23,42,0.65); z-index: 3; transition: opacity 0.3s; }
+        .lightbox-loading-spinner { width: 36px; height: 36px; border: 3px solid rgba(148,163,184,0.2); border-top-color: #38bdf8; border-radius: 50%; animation: spin 0.8s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .lightbox-img-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: linear-gradient(135deg, rgba(30,41,59,0.95), rgba(15,23,42,0.95)); color: #94a3b8; font-size: 13px; z-index: 2; }
+        @media (max-width: 900px) { .lightbox-nav.prev { left: 8px; } .lightbox-nav.next { right: 8px; } .lightbox-close { top: 8px; right: 8px; } }
+        
+        /* 交互按钮增强 */
+        .action-btn { background: rgba(30, 41, 59, 0.8); border: 1px solid rgba(148, 163, 184, 0.3); padding: 4px 10px; border-radius: 6px; font-size: 12px; color: #cbd5e1; cursor: pointer; transition: all 0.2s; display: flex; align-items: center; gap: 4px; }
+        .action-btn:hover { background: rgba(56, 189, 248, 0.2); color: #38bdf8; border-color: #38bdf8; }
+        .action-btn.active { background: rgba(16, 185, 129, 0.2); color: #10b981; border-color: #10b981; }
+    </style>
+</head>
+<body>
+    <div class="loading-screen" id="loading">
+        <div class="text-4xl font-black tracking-wider mb-2" style="background: linear-gradient(135deg, #38bdf8, #10b981); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
+            数字沙盘
+        </div>
+        <div class="text-slate-400 text-sm tracking-widest">植树前后对比系统</div>
+        <div class="loading-bar"><div class="loading-progress" id="loading-progress"></div></div>
+        <div class="text-slate-500 text-xs mt-3" id="loading-text">正在初始化三维引擎...</div>
+    </div>
+
+    <div id="canvas-container"></div>
+    <div id="markers-container" style="position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:10;"></div>
+
+    <div class="fixed top-0 left-0 right-0 z-20 px-6 py-4 flex justify-between items-center pointer-events-none">
+        <div class="glass-panel rounded-2xl px-6 py-3 pointer-events-auto flex items-center gap-4">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-400 to-emerald-500 flex items-center justify-center text-white font-bold text-lg">DS</div>
+            <div>
+                <div class="font-bold text-lg leading-tight">数字沙盘</div>
+                <div class="text-xs text-slate-400 tracking-wider">植树前后对比展示系统</div>
+            </div>
+        </div>
+        <div class="glass-panel rounded-2xl px-4 py-2 pointer-events-auto flex items-center gap-4 text-sm">
+            <button class="action-btn active" id="btn-rotate" onclick="toggleRotate()">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                自动漫游
+            </button>
+            <div class="h-4 w-px bg-slate-600"></div>
+            <div class="flex items-center gap-2">
+                <div class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></div>
+                <span class="text-slate-300" id="fps-counter">60 FPS</span>
+            </div>
+            <div class="h-4 w-px bg-slate-600"></div>
+            <div class="text-slate-400" id="time-display">00:00</div>
+        </div>
+    </div>
+
+    <div class="fixed left-6 top-28 bottom-6 w-80 z-20 flex flex-col gap-4 pointer-events-none">
+        <div class="glass-panel rounded-2xl p-5 pointer-events-auto">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-sm font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                    <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    生态演化时间轴
+                </h3>
+                <button class="action-btn" id="btn-play" onclick="toggleAutoPlay()">
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"/></svg>
+                    演化
+                </button>
+            </div>
+            <div class="flex justify-between items-center mb-2">
+                <span class="text-xs text-slate-400">当前阶段</span>
+                <div class="phase-badge phase-before" id="phase-indicator">
+                    <span class="w-1.5 h-1.5 rounded-full bg-current"></span>植树前
+                </div>
+            </div>
+            <div class="timeline-container py-4 px-2 mt-2">
+                <div class="timeline-track"></div>
+                <div class="timeline-progress" id="timeline-progress" style="width: 0%"></div>
+                <div class="flex justify-between relative">
+                    <div class="timeline-point active" data-phase="0" onclick="setPhase(0)"><div class="point-label">2022<br><span class="text-[10px] opacity-70">荒芜</span></div></div>
+                    <div class="timeline-point" data-phase="1" onclick="setPhase(1)"><div class="point-label">2023<br><span class="text-[10px] opacity-70">起步</span></div></div>
+                    <div class="timeline-point" data-phase="2" onclick="setPhase(2)"><div class="point-label">2024<br><span class="text-[10px] opacity-70">成长</span></div></div>
+                    <div class="timeline-point" data-phase="3" onclick="setPhase(3)"><div class="point-label">2025<br><span class="text-[10px] opacity-70">繁盛</span></div></div>
+                    <div class="timeline-point" data-phase="4" onclick="setPhase(4)"><div class="point-label">2026<br><span class="text-[10px] opacity-70">现状</span></div></div>
+                </div>
+            </div>
+        </div>
+        <div class="glass-panel rounded-2xl p-5 pointer-events-auto flex-1 overflow-hidden flex flex-col">
+            <h3 class="text-sm font-bold text-slate-300 uppercase tracking-wider mb-4 flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+                阶段详情
+            </h3>
+            <div class="overflow-y-auto scroll-hide flex-1" id="phase-details"></div>
+        </div>
+    </div>
+
+    <div class="fixed right-6 top-28 bottom-6 w-96 z-20 flex flex-col gap-4 pointer-events-none">
+        <div class="glass-panel rounded-2xl p-5 pointer-events-auto">
+            <h3 class="text-sm font-bold text-slate-300 uppercase tracking-wider mb-4 flex items-center gap-2">
+                <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064"/></svg>
+                核心生态指标对比
+            </h3>
+            <div class="space-y-4" id="metrics-container"></div>
+        </div>
+        <div class="glass-panel rounded-2xl p-5 pointer-events-auto flex-1 overflow-hidden flex flex-col">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-sm font-bold text-sky-400 uppercase tracking-wider flex items-center gap-2">
+                    <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                    现场勘测照片
+                </h3>
+                <span class="text-xs text-slate-500" id="photo-count">0 张</span>
+            </div>
+            <div class="overflow-y-auto scroll-hide flex-1 space-y-3 pr-1" id="photo-gallery"></div>
+        </div>
+    </div>
+
+    <div class="photo-lightbox" id="photo-lightbox" onclick="if(event.target===this)closePhotoLightbox()">
+        <div class="lightbox-inner relative">
+            <button class="lightbox-close" onclick="closePhotoLightbox()" title="关闭">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+            <button class="lightbox-nav prev" onclick="navigatePhoto(-1)" title="上一张">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+            </button>
+            <button class="lightbox-nav next" onclick="navigatePhoto(1)" title="下一张">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </button>
+            <div class="lightbox-img-wrap">
+                <img class="lightbox-img" id="lightbox-img" src="" alt="">
+            </div>
+            <div class="lightbox-info">
+                <div class="flex items-start justify-between gap-3">
+                    <div>
+                        <div class="text-lg font-bold text-slate-100" id="lightbox-title"></div>
+                        <div class="text-sm text-slate-400 mt-1" id="lightbox-desc"></div>
+                    </div>
+                    <span class="photo-tag shrink-0" id="lightbox-tag"></span>
+                </div>
+                <div class="flex items-center gap-4 mt-3 text-xs text-slate-500">
+                    <span class="flex items-center gap-1" id="lightbox-date"></span>
+                    <span class="flex items-center gap-1" id="lightbox-location"></span>
+                    <span class="flex items-center gap-1" id="lightbox-coord"></span>
+                </div>
+                <button class="action-btn mt-4" id="lightbox-goto" onclick="flyToViewFromLightbox()">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                    定位到三维场景
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="fixed bottom-6 left-6 right-6 z-20 pointer-events-none">
+        <div class="glass-panel rounded-2xl px-6 py-4 pointer-events-auto flex items-center justify-between">
+            <div class="flex items-center gap-8" id="bottom-stats">
+                <div class="flex items-center gap-3">
+                    <div class="w-3 h-3 rounded-full bg-emerald-500"></div>
+                    <div><div class="text-xs text-slate-500">综合植被覆盖</div><div class="text-sm font-bold" id="stat-vegetation">12.5%</div></div>
+                </div>
+                <div class="flex items-center gap-3">
+                    <div class="w-3 h-3 rounded-full bg-sky-500"></div>
+                    <div><div class="text-xs text-slate-500">水土保持等级</div><div class="text-sm font-bold" id="stat-soil">C级</div></div>
+                </div>
+                <div class="flex items-center gap-3">
+                    <div class="w-3 h-3 rounded-full bg-teal-500"></div>
+                    <div><div class="text-xs text-slate-500">生物多样性</div><div class="text-sm font-bold" id="stat-bio">低</div></div>
+                </div>
+                <div class="flex items-center gap-3">
+                    <div class="w-3 h-3 rounded-full bg-amber-500"></div>
+                    <div><div class="text-xs text-slate-500">年碳汇能力</div><div class="text-sm font-bold" id="stat-carbon">0.8t/ha</div></div>
+                </div>
+            </div>
+            <div class="text-xs text-slate-500">基于 Three.js WebGL · 时间序列数据驱动 · 数字孪生对比系统</div>
+            <div class="flex items-center gap-2">
+                <button class="action-btn" onclick="flyToView('road')" title="定位公路">🚗 车辆</button>
+                <button class="action-btn" onclick="flyToView('beach')" title="定位沙滩">🏖 人群</button>
+                <button class="action-btn" onclick="flyToView('mangrove')" title="定位鱼群">🐟 鱼群</button>
+                <button class="action-btn" onclick="flyToView('forest')" title="定位森林">🦌 动物</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 全局变量
+        let scene, camera, renderer, controls;
+        let terrainMesh, waterMesh, particleSystem, roadGroup;
+        let treeInstanced, mangroveInstanced;
+        let markers = [];
+        let clock = new THREE.Clock();
+        // 动态场景元素
+        let cars = [], beachPeople = [], fish = [], wildlife = [];
+
+        // 公路配置：S 形曲线贯穿沙盘中央
+        const ROAD = { halfWidth: 4.5, shoulder: 2, embankment: 8, curveFreq: 0.022, curveAmp: 14, waterTop: 0.35, clearance: 2.5 };
+        
+        // 状态变量
+        let currentPhase = 0;
+        let isAutoPlaying = false;
+        let playInterval;
+        let frames = 0;
+        let lastTime = performance.now();
+        let lightboxPhotoIndex = 0;
+        let lightboxTarget = null;
+
+        const TAG_COLORS = { '地貌': '#f59e0b', '水文': '#38bdf8', '植被': '#10b981', '工程': '#a78bfa', '监测': '#06b6d4', '生物': '#fb923c', '交通': '#fbbf24' };
+
+        // 阶段数据 (复用原数据)
+        const phaseData = [
+            { year: '2022', label: '植树前', description: '项目启动前的原始地貌状态，植被稀疏，水土流失严重，生态系统脆弱。', vegetation: 12.5, soil: 'C级', bio: '低', carbon: '0.8t/ha', treeCount: 80, mangroveCount: 20, grassCover: 25, soilErosion: '严重', waterQuality: 'IV类', birdSpecies: 12, treeHeight: 0, color: '#f59e0b', photos: [
+                { title: '裸露山坡', desc: '植被覆盖率仅12.5%，坡面裸土严重', img: 'https://images.unsplash.com/photo-1501785888041-af3ef285b470?w=480&h=288&fit=crop&q=80', date: '2022-03-18', location: '山林核心区', coord: 'N22.41° E113.52°', tag: '地貌', target: 'forest' },
+                { title: '干涸河道', desc: '水土流失导致河床淤积、水质IV类', img: 'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?w=480&h=288&fit=crop&q=80', date: '2022-05-06', location: '红树林湿地', coord: 'N22.38° E113.58°', tag: '水文', target: 'mangrove' },
+                { title: '稀疏林地', desc: '原生树木分布零散，林下无覆盖', img: 'https://images.unsplash.com/photo-1518531933037-91b2f5f229cc?w=480&h=288&fit=crop&q=80', date: '2022-08-22', location: '山林核心区', coord: 'N22.40° E113.50°', tag: '植被', target: 'forest' },
+                { title: '海岸侵蚀带', desc: '沙滩后退，防风林带几乎消失', img: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=480&h=288&fit=crop&q=80', date: '2022-11-10', location: '沙滩海岸', coord: 'N22.35° E113.62°', tag: '地貌', target: 'beach' }
+            ], details: [{ label: '植被覆盖率', value: '12.5%', change: null }, { label: '植树数量', value: '0棵', change: null }, { label: '平均树高', value: '0m', change: null }, { label: '土壤侵蚀', value: '严重', change: null }, { label: '水源涵养', value: '差', change: null }] },
+            { year: '2023', label: '初期', description: '启动植树造林工程，完成首批苗木栽种，建立灌溉与养护体系。', vegetation: 28.3, soil: 'B级', bio: '中低', carbon: '2.1t/ha', treeCount: 2000, mangroveCount: 300, grassCover: 45, soilErosion: '中等', waterQuality: 'III类', birdSpecies: 18, treeHeight: 1.2, color: '#fbbf24', photos: [
+                { title: '植树现场', desc: '首批2,000棵苗木栽种完成，成活率92%', img: 'https://images.unsplash.com/photo-1464226184884-fa280b87faa0?w=480&h=288&fit=crop&q=80', date: '2023-04-12', location: '山林核心区', coord: 'N22.41° E113.51°', tag: '工程', target: 'forest' },
+                { title: '灌溉系统', desc: '滴灌管网覆盖造林区核心带', img: 'https://images.unsplash.com/photo-1625246333195-78d9c38ad449?w=480&h=288&fit=crop&q=80', date: '2023-06-28', location: '生态公路旁', coord: 'N22.39° E113.55°', tag: '工程', target: 'road' },
+                { title: '幼苗成长', desc: '平均树高1.2m，林下草被开始萌发', img: 'https://images.unsplash.com/photo-1597848219629-a983fef46403?w=480&h=288&fit=crop&q=80', date: '2023-09-15', location: '山林核心区', coord: 'N22.40° E113.50°', tag: '植被', target: 'forest' },
+                { title: '红树补植', desc: '湿地边缘补植300株红树苗', img: 'https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=480&h=288&fit=crop&q=80', date: '2023-11-03', location: '红树林湿地', coord: 'N22.38° E113.57°', tag: '植被', target: 'mangrove' }
+            ], details: [{ label: '植被覆盖率', value: '28.3%', change: '+15.8%' }, { label: '植树数量', value: '2,000棵', change: '+2,000' }, { label: '平均树高', value: '1.2m', change: '+1.2m' }, { label: '土壤侵蚀', value: '中等', change: '改善' }, { label: '水源涵养', value: '一般', change: '改善' }] },
+            { year: '2024', label: '成长期', description: '苗木进入快速生长期，林下植被恢复，初步形成生态群落结构。', vegetation: 48.7, soil: 'B+级', bio: '中', carbon: '5.6t/ha', treeCount: 4500, mangroveCount: 800, grassCover: 68, soilErosion: '轻微', waterQuality: 'II类', birdSpecies: 28, treeHeight: 3.5, color: '#34d399', photos: [
+                { title: '林间小道', desc: '林下植被恢复，覆盖率升至48.7%', img: 'https://images.unsplash.com/photo-1448375240586-882707db888b?w=480&h=288&fit=crop&q=80', date: '2024-03-20', location: '山林核心区', coord: 'N22.41° E113.51°', tag: '植被', target: 'forest' },
+                { title: '红树林带', desc: '800株红树形成湿地缓冲带', img: 'https://images.unsplash.com/photo-1559827260-dc66d52bef19?w=480&h=288&fit=crop&q=80', date: '2024-06-08', location: '红树林湿地', coord: 'N22.38° E113.58°', tag: '水文', target: 'mangrove' },
+                { title: '鸟类观测', desc: '记录候鸟18种，较2022年增加16种', img: 'https://images.unsplash.com/photo-1452577935949-8553b76f3c47?w=480&h=288&fit=crop&q=80', date: '2024-10-15', location: '红树林湿地', coord: 'N22.37° E113.56°', tag: '生物', target: 'mangrove' },
+                { title: '生态公路', desc: '贯穿沙盘的S形公路路基完工', img: 'https://images.unsplash.com/photo-1515169067868-5387ad556f0f?w=480&h=288&fit=crop&q=80', date: '2024-12-01', location: '生态公路', coord: 'N22.39° E113.55°', tag: '交通', target: 'road' }
+            ], details: [{ label: '植被覆盖率', value: '48.7%', change: '+20.4%' }, { label: '植树数量', value: '4,500棵', change: '+2,500' }, { label: '平均树高', value: '3.5m', change: '+2.3m' }, { label: '土壤侵蚀', value: '轻微', change: '改善' }, { label: '水源涵养', value: '良好', change: '改善' }] },
+            { year: '2025', label: '成熟期', description: '森林生态系统基本成型，生物多样性显著提升，碳汇功能充分发挥。', vegetation: 65.2, soil: 'A级', bio: '中高', carbon: '12.3t/ha', treeCount: 6800, mangroveCount: 1200, grassCover: 82, soilErosion: '无', waterQuality: 'II类', birdSpecies: 42, treeHeight: 6.8, color: '#10b981', photos: [
+                { title: '茂密森林', desc: '树冠层基本闭合，覆盖率65.2%', img: 'https://images.unsplash.com/photo-1511497584788-876760111969?w=480&h=288&fit=crop&q=80', date: '2025-04-05', location: '山林核心区', coord: 'N22.41° E113.50°', tag: '植被', target: 'forest' },
+                { title: '生态监测站', desc: '部署12套物联网传感设备', img: 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=480&h=288&fit=crop&q=80', date: '2025-07-18', location: '生态公路', coord: 'N22.39° E113.54°', tag: '监测', target: 'road' },
+                { title: '科普基地', desc: '建成生态教育展示与研学平台', img: 'https://images.unsplash.com/photo-1523348837708-15d4a09cfac2?w=480&h=288&fit=crop&q=80', date: '2025-09-22', location: '沙滩海岸', coord: 'N22.36° E113.61°', tag: '工程', target: 'beach' },
+                { title: '水质采样', desc: '水体提升至II类，透明度显著改善', img: 'https://images.unsplash.com/photo-1439066615861-d1af774d1223?w=480&h=288&fit=crop&q=80', date: '2025-11-30', location: '红树林湿地', coord: 'N22.38° E113.57°', tag: '水文', target: 'mangrove' }
+            ], details: [{ label: '植被覆盖率', value: '65.2%', change: '+16.5%' }, { label: '植树数量', value: '6,800棵', change: '+2,300' }, { label: '平均树高', value: '6.8m', change: '+3.3m' }, { label: '土壤侵蚀', value: '无', change: '根治' }, { label: '水源涵养', value: '优秀', change: '改善' }] },
+            { year: '2026', label: '现状', description: '生态系统趋于稳定，形成可持续的森林-湿地复合生态景观，成为区域生态屏障。', vegetation: 78.6, soil: 'A+级', bio: '高', carbon: '18.5t/ha', treeCount: 8500, mangroveCount: 1500, grassCover: 90, soilErosion: '无', waterQuality: 'I类', birdSpecies: 56, treeHeight: 9.5, color: '#059669', photos: [
+                { title: '全景航拍', desc: '森林覆盖率78.6%，达项目峰值', img: 'https://images.unsplash.com/photo-1501854140801-50d01698950b?w=480&h=288&fit=crop&q=80', date: '2026-02-14', location: '项目全域', coord: 'N22.39° E113.55°', tag: '监测', target: 'overview' },
+                { title: '野生动物', desc: '珍稀物种频繁出没，鸟类56种', img: 'https://images.unsplash.com/photo-1551731409-43eb87111bd2?w=480&h=288&fit=crop&q=80', date: '2026-04-28', location: '山林核心区', coord: 'N22.41° E113.51°', tag: '生物', target: 'forest' },
+                { title: '碳汇监测', desc: '年固碳量157吨，碳汇18.5t/ha', img: 'https://images.unsplash.com/photo-1542601906990-b4d3fb778b09?w=480&h=288&fit=crop&q=80', date: '2026-06-15', location: '山林核心区', coord: 'N22.40° E113.50°', tag: '监测', target: 'forest' },
+                { title: '海岸防风林', desc: '沙滩防风林带全面恢复', img: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=480&h=288&fit=crop&q=80', date: '2026-08-20', location: '沙滩海岸', coord: 'N22.35° E113.62°', tag: '植被', target: 'beach' }
+            ], details: [{ label: '植被覆盖率', value: '78.6%', change: '+13.4%' }, { label: '植树数量', value: '8,500棵', change: '+1,700' }, { label: '平均树高', value: '9.5m', change: '+2.7m' }, { label: '土壤侵蚀', value: '无', change: '稳定' }, { label: '水源涵养', value: '卓越', change: '稳定' }] }
+        ];
+
+        // 辅助函数
+        function updateLoading(pct, text) { document.getElementById('loading-progress').style.width = pct + '%'; document.getElementById('loading-text').textContent = text; }
+        function noise(x, z) { return Math.sin(x * 0.05) * Math.cos(z * 0.05) * 8 + Math.sin(x * 0.1 + 1.5) * Math.cos(z * 0.08 + 2.3) * 4 + Math.sin(x * 0.2) * Math.cos(z * 0.15) * 2 + Math.sin(x * 0.5 + z * 0.3) * 0.5; }
+        function getRoadCenterX(z) { return Math.sin(z * ROAD.curveFreq) * ROAD.curveAmp; }
+        function getRoadDistance(x, z) { return Math.abs(x - getRoadCenterX(z)); }
+        function getBaseTerrainHeight(x, z) {
+            let h = noise(x, z);
+            const forestDist = Math.sqrt(Math.pow(x + 60, 2) + Math.pow(z + 60, 2));
+            if (forestDist < 50) h += (50 - forestDist) * 0.4;
+            const beachDist = Math.sqrt(Math.pow(x - 80, 2) + Math.pow(z - 60, 2));
+            if (beachDist < 40) h = Math.max(-2, h * 0.2 + (40 - beachDist) * 0.05);
+            const mangroveDist = Math.sqrt(Math.pow(x - 60, 2) + Math.pow(z + 40, 2));
+            if (mangroveDist < 30) h = Math.max(-1, h * 0.1 + Math.sin(x * 0.2) * 0.5);
+            return h;
+        }
+        function getRoadSurfaceHeight(z) {
+            const base = getBaseTerrainHeight(getRoadCenterX(z), z);
+            return Math.max(base + 0.2, ROAD.waterTop + ROAD.clearance);
+        }
+        function getTerrainHeight(x, z) {
+            let h = getBaseTerrainHeight(x, z);
+            const roadDist = getRoadDistance(x, z);
+            const roadH = getRoadSurfaceHeight(z);
+            const maxRoad = ROAD.halfWidth + ROAD.shoulder;
+            const maxEmbank = maxRoad + ROAD.embankment;
+            if (roadDist < ROAD.halfWidth) {
+                h = roadH;
+            } else if (roadDist < maxRoad) {
+                const t = (roadDist - ROAD.halfWidth) / ROAD.shoulder;
+                h = roadH * (1 - t) + h * t;
+                h = Math.max(h, ROAD.waterTop + 1.0 * (1 - t));
+            } else if (roadDist < maxEmbank && h < ROAD.waterTop + 0.6) {
+                const t = (roadDist - maxRoad) / ROAD.embankment;
+                const embankH = ROAD.waterTop + 0.6 * (1 - t);
+                h = Math.max(h, embankH);
+            }
+            return h;
+        }
+
+        // 颜色计算：随阶段变化，动态改变土地荒芜/绿化程度
+        function getTerrainColor(x, z, height, phase) {
+            const data = phaseData[phase];
+            const vegFactor = data.vegetation / 100;
+            const roadDist = getRoadDistance(x, z);
+            if (height < 0.5 && roadDist >= ROAD.halfWidth) return new THREE.Color(0x1a4d6e);
+            if (roadDist < ROAD.halfWidth) return new THREE.Color(0x2e2e2e).lerp(new THREE.Color(0x404040), Math.sin(x * 3.7 + z * 2.1) * 0.08 + 0.08);
+            if (roadDist < ROAD.halfWidth + ROAD.shoulder) return new THREE.Color(0x5c5c48).lerp(new THREE.Color(0x6a6a52), vegFactor * 0.4);
+            const beachDist = Math.sqrt(Math.pow(x - 80, 2) + Math.pow(z - 60, 2));
+            if (beachDist < 35 && height < 3) return new THREE.Color(0xc2b280).lerp(new THREE.Color(0xe8dcc0), 1 - (beachDist / 35));
+            const mangroveDist = Math.sqrt(Math.pow(x - 60, 2) + Math.pow(z + 40, 2));
+            if (mangroveDist < 25 && height < 2) return new THREE.Color(0x2d4a3e).lerp(new THREE.Color(0x1a5c3a), data.mangroveCount / 1500);
+            
+            const forestDist = Math.sqrt(Math.pow(x + 60, 2) + Math.pow(z + 60, 2));
+            
+            // 荒芜状态颜色 (黄褐色)
+            let barrenColor = new THREE.Color(0x8b7355).lerp(new THREE.Color(0xa0522d), Math.random()*0.2); 
+            // 绿化状态颜色
+            let lushColor;
+
+            if (forestDist < 45 && height > 5) lushColor = new THREE.Color(0.08, 0.2 + (vegFactor * 0.4), 0.08);
+            else if (forestDist < 55 && height > 2) lushColor = new THREE.Color(0.2, 0.35, 0.15).lerp(new THREE.Color(0.15, 0.45, 0.15), data.grassCover / 100);
+            else if (height > 2) lushColor = new THREE.Color(0.25, 0.4 + vegFactor * 0.1, 0.18);
+            else lushColor = new THREE.Color(0.3, 0.45 + vegFactor * 0.1, 0.22);
+
+            // 根据当前的植被覆盖率插值混合荒芜和绿色
+            return barrenColor.lerp(lushColor, vegFactor);
+        }
+
+        // 初始化
+        function init() {
+            try {
+                updateLoading(10, '初始化渲染器...');
+                scene = new THREE.Scene();
+                // 初始化雾效与背景（暗淡）
+                scene.background = new THREE.Color(0x111625);
+                scene.fog = new THREE.FogExp2(0x111625, 0.008);
+
+                camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+                camera.position.set(120, 100, 120);
+
+                renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+                updateLoading(30, '初始化场景组件...');
+                controls = new THREE.OrbitControls(camera, renderer.domElement);
+                controls.enableDamping = true; controls.dampingFactor = 0.05;
+                controls.maxPolarAngle = Math.PI / 2 - 0.05; controls.minDistance = 20; controls.maxDistance = 250;
+                controls.autoRotate = true; // 默认开启漫游
+                controls.autoRotateSpeed = 0.8;
+
+                createLights();
+                createTerrain();
+                createRoad();
+                createWater();
+                createParticles(); // 新增：生态粒子系统
+
+                updateLoading(70, '种植植被与建筑...');
+                createVegetation();
+                createMangroves();
+                createMarkers();
+                createCars();
+                createBeachPeople();
+                createFish();
+                createWildlife();
+
+                updateLoading(90, '构建UI数据视图...');
+                setupEventListeners();
+                setPhase(0); // 初始化到第0阶段
+
+                updateLoading(100, '完成');
+                setTimeout(() => {
+                    document.getElementById('loading').style.opacity = '0';
+                    setTimeout(() => { document.getElementById('loading').style.display = 'none'; }, 800);
+                }, 500);
+
+                animate();
+            } catch (e) { console.error('初始化错误:', e); }
+        }
+
+        function createLights() {
+            const ambient = new THREE.AmbientLight(0x404b5c, 0.7); scene.add(ambient);
+            const sun = new THREE.DirectionalLight(0xfff4e0, 1.2);
+            sun.position.set(100, 150, 50); sun.castShadow = true;
+            sun.shadow.mapSize.width = 1024; sun.shadow.mapSize.height = 1024;
+            sun.shadow.camera.left = -150; sun.shadow.camera.right = 150; sun.shadow.camera.top = 150; sun.shadow.camera.bottom = -150;
+            scene.add(sun);
+        }
+
+        function createTerrain() {
+            const size = 200, seg = 96;
+            const geometry = new THREE.PlaneGeometry(size, size, seg, seg);
+            geometry.rotateX(-Math.PI / 2);
+            const positions = geometry.attributes.position;
+            const colors = [];
+            for (let i = 0; i < positions.count; i++) {
+                const x = positions.getX(i), z = positions.getZ(i), h = getTerrainHeight(x, z);
+                positions.setY(i, h);
+                const color = getTerrainColor(x, z, h, 0);
+                colors.push(color.r, color.g, color.b);
+            }
+            geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+            geometry.computeVertexNormals();
+            terrainMesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }));
+            terrainMesh.receiveShadow = true; scene.add(terrainMesh);
+        }
+
+        function createRoad() {
+            roadGroup = new THREE.Group();
+            const segments = 140, zMin = -92, zMax = 92;
+            const leftVerts = [], rightVerts = [], heights = [];
+
+            for (let i = 0; i <= segments; i++) {
+                const z = zMin + (zMax - zMin) * (i / segments);
+                const cx = getRoadCenterX(z);
+                const h = getRoadSurfaceHeight(z) + 0.08;
+                heights.push(h);
+                const zN = i < segments ? zMin + (zMax - zMin) * ((i + 1) / segments) : z - 1;
+                const zP = i > 0 ? zMin + (zMax - zMin) * ((i - 1) / segments) : z + 1;
+                const tx = getRoadCenterX(zN) - getRoadCenterX(zP);
+                const tz = zN - zP;
+                const len = Math.sqrt(tx * tx + tz * tz) || 1;
+                const nx = (-tz / len) * ROAD.halfWidth, nz = (tx / len) * ROAD.halfWidth;
+                leftVerts.push({ x: cx - nx, y: h, z: z - nz });
+                rightVerts.push({ x: cx + nx, y: h, z: z + nz });
+            }
+
+            const surfGeo = new THREE.BufferGeometry();
+            const posArr = [], idxArr = [];
+            for (let i = 0; i <= segments; i++) {
+                posArr.push(leftVerts[i].x, leftVerts[i].y, leftVerts[i].z);
+                posArr.push(rightVerts[i].x, rightVerts[i].y, rightVerts[i].z);
+            }
+            for (let i = 0; i < segments; i++) {
+                const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+                idxArr.push(a, c, b, b, c, d);
+            }
+            surfGeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+            surfGeo.setIndex(idxArr);
+            surfGeo.computeVertexNormals();
+            const asphalt = new THREE.Mesh(surfGeo, new THREE.MeshStandardMaterial({ color: 0x383838, roughness: 0.85, metalness: 0.05 }));
+            asphalt.receiveShadow = true; roadGroup.add(asphalt);
+
+            const lineMat = new THREE.MeshStandardMaterial({ color: 0xf5f5dc, roughness: 0.6 });
+            const edgeGeo = new THREE.BoxGeometry(0.15, 0.06, 1.8);
+            for (let side of [-1, 1]) {
+                for (let i = 0; i < segments; i += 2) {
+                    const p = side === -1 ? leftVerts[i] : rightVerts[i];
+                    const p2 = side === -1 ? leftVerts[i + 1] : rightVerts[i + 1];
+                    const mesh = new THREE.Mesh(edgeGeo, lineMat);
+                    mesh.position.set((p.x + p2.x) / 2, p.y + 0.04, (p.z + p2.z) / 2);
+                    mesh.lookAt(p2.x, p2.y, p2.z);
+                    roadGroup.add(mesh);
+                }
+            }
+
+            const dashGeo = new THREE.BoxGeometry(0.2, 0.05, 2.5);
+            const dashMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.5 });
+            for (let i = 0; i < segments; i += 3) {
+                const z = zMin + (zMax - zMin) * (i / segments);
+                const cx = getRoadCenterX(z);
+                const h = heights[i];
+                const mesh = new THREE.Mesh(dashGeo, dashMat);
+                mesh.position.set(cx, h + 0.05, z);
+                mesh.rotation.y = Math.atan2(getRoadCenterX(z + 2) - cx, 2);
+                roadGroup.add(mesh);
+            }
+
+            scene.add(roadGroup);
+        }
+
+        function createWater() {
+            const geometry = new THREE.PlaneGeometry(200, 200, 32, 32); geometry.rotateX(-Math.PI / 2);
+            waterMesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x1e6091, transparent: true, opacity: 0.7, roughness: 0.1, side: THREE.DoubleSide }));
+            waterMesh.position.y = 0.2; scene.add(waterMesh);
+        }
+
+        // 新增：创建生态改善的孢子/萤火虫粒子系统
+        function createParticles() {
+            const particleCount = 1500;
+            const geometry = new THREE.BufferGeometry();
+            const positions = new Float32Array(particleCount * 3);
+            const velocities = [];
+
+            for (let i = 0; i < particleCount; i++) {
+                positions[i * 3] = (Math.random() - 0.5) * 200;
+                positions[i * 3 + 1] = Math.random() * 40;
+                positions[i * 3 + 2] = (Math.random() - 0.5) * 200;
+                velocities.push({ x: (Math.random() - 0.5) * 0.02, y: Math.random() * 0.03 + 0.01, z: (Math.random() - 0.5) * 0.02 });
+            }
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+            const material = new THREE.PointsMaterial({
+                color: 0x4ade80, size: 0.6, transparent: true, opacity: 0, // 初始阶段不可见
+                blending: THREE.AdditiveBlending, depthWrite: false
+            });
+
+            particleSystem = new THREE.Points(geometry, material);
+            particleSystem.userData.velocities = velocities;
+            scene.add(particleSystem);
+        }
+
+        function createVegetation() {
+            const maxTrees = 2000;
+            const trunkGeo = new THREE.CylinderGeometry(0.3, 0.5, 3, 6); const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3728 });
+            const crownGeo = new THREE.ConeGeometry(2, 5, 6); const crownMat = new THREE.MeshStandardMaterial({ color: 0x1a5c1a });
+            treeInstanced = { trunk: new THREE.InstancedMesh(trunkGeo, trunkMat, maxTrees), crown: new THREE.InstancedMesh(crownGeo, crownMat, maxTrees) };
+            treeInstanced.trunk.instanceMatrix.setUsage(THREE.DynamicDrawUsage); treeInstanced.crown.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            
+            window.allTreePositions = [];
+            for (let i = 0; i < maxTrees; i++) {
+                const x = -90 + Math.random() * 70, z = -90 + Math.random() * 70, h = getTerrainHeight(x, z);
+                if (Math.sqrt(Math.pow(x + 60, 2) + Math.pow(z + 60, 2)) < 50 && h > 3 && getRoadDistance(x, z) > ROAD.halfWidth + 3) window.allTreePositions.push({ x, z, h, scale: 0.8 + Math.random() * 0.6, rot: Math.random() * Math.PI });
+            }
+            treeInstanced.trunk.castShadow = true; treeInstanced.crown.castShadow = true;
+            scene.add(treeInstanced.trunk); scene.add(treeInstanced.crown);
+        }
+
+        function createMangroves() {
+            const maxCount = 80;
+            const rootGeo = new THREE.CylinderGeometry(0.1, 0.3, 4, 4); const rootMat = new THREE.MeshStandardMaterial({ color: 0x5c4033 });
+            const crownGeo = new THREE.SphereGeometry(1.5, 6, 4); const crownMat = new THREE.MeshStandardMaterial({ color: 0x2d5a3d });
+            mangroveInstanced = { roots: new THREE.InstancedMesh(rootGeo, rootMat, maxCount * 3), crown: new THREE.InstancedMesh(crownGeo, crownMat, maxCount) };
+            mangroveInstanced.roots.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mangroveInstanced.crown.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+            window.allMangrovePositions = [];
+            for (let i = 0; i < 150; i++) {
+                if (window.allMangrovePositions.length >= maxCount) break;
+                const x = 40 + Math.random() * 40, z = -60 + Math.random() * 40, h = getTerrainHeight(x, z);
+                if (Math.sqrt(Math.pow(x - 60, 2) + Math.pow(z + 40, 2)) < 25 && h > -1 && h < 3) window.allMangrovePositions.push({ x, z, h, scale: 0.7 + Math.random() * 0.5 });
+            }
+            mangroveInstanced.roots.castShadow = true; mangroveInstanced.crown.castShadow = true;
+            scene.add(mangroveInstanced.roots); scene.add(mangroveInstanced.crown);
+        }
+
+        function updateTreeVisibility(phase) {
+            if (!treeInstanced || !window.allTreePositions) return;
+            const targetCount = phaseData[phase].treeCount, heightScale = phaseData[phase].treeHeight / 9.5;
+            const dummy = new THREE.Object3D();
+            for (let i = 0; i < window.allTreePositions.length; i++) {
+                const tree = window.allTreePositions[i];
+                if (i < targetCount) {
+                    const finalScale = tree.scale * Math.min(1, (phase / 4) * 1.2 + 0.2) * (0.5 + heightScale * 0.5);
+                    dummy.position.set(tree.x, tree.h + 1.5 * finalScale, tree.z); dummy.scale.setScalar(finalScale); dummy.rotation.y = tree.rot; dummy.updateMatrix(); treeInstanced.trunk.setMatrixAt(i, dummy.matrix);
+                    dummy.position.set(tree.x, tree.h + 4 * finalScale, tree.z); dummy.scale.setScalar(finalScale * 0.9); dummy.updateMatrix(); treeInstanced.crown.setMatrixAt(i, dummy.matrix);
+                } else {
+                    dummy.position.set(0, -1000, 0); dummy.scale.setScalar(0); dummy.updateMatrix(); treeInstanced.trunk.setMatrixAt(i, dummy.matrix); treeInstanced.crown.setMatrixAt(i, dummy.matrix);
+                }
+            }
+            treeInstanced.trunk.instanceMatrix.needsUpdate = true; treeInstanced.crown.instanceMatrix.needsUpdate = true;
+        }
+
+        function updateMangroveVisibility(phase) {
+            if (!mangroveInstanced || !window.allMangrovePositions) return;
+            const targetCount = phaseData[phase].mangroveCount, dummy = new THREE.Object3D();
+            for (let i = 0; i < window.allMangrovePositions.length; i++) {
+                const tree = window.allMangrovePositions[i];
+                if (i < targetCount) {
+                    const finalScale = tree.scale * Math.min(1, (phase / 4) * 1.1 + 0.3);
+                    for (let r = 0; r < 3; r++) {
+                        const angle = (r / 3) * Math.PI * 2 + Math.random() * 0.5;
+                        dummy.position.set(tree.x + Math.cos(angle) * 1.2, tree.h + 1.5 * finalScale, tree.z + Math.sin(angle) * 1.2);
+                        dummy.rotation.set((Math.random() - 0.5) * 0.3, 0, (Math.random() - 0.5) * 0.3); dummy.scale.set(1, 0.8 + Math.random() * 0.4, 1);
+                        dummy.updateMatrix(); mangroveInstanced.roots.setMatrixAt(i * 3 + r, dummy.matrix);
+                    }
+                    dummy.position.set(tree.x, tree.h + 4 * finalScale, tree.z); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(finalScale); dummy.updateMatrix(); mangroveInstanced.crown.setMatrixAt(i, dummy.matrix);
+                } else {
+                    dummy.position.set(0, -1000, 0); dummy.scale.setScalar(0); dummy.updateMatrix();
+                    mangroveInstanced.roots.setMatrixAt(i * 3, dummy.matrix); mangroveInstanced.roots.setMatrixAt(i * 3 + 1, dummy.matrix); mangroveInstanced.roots.setMatrixAt(i * 3 + 2, dummy.matrix); mangroveInstanced.crown.setMatrixAt(i, dummy.matrix);
+                }
+            }
+            mangroveInstanced.roots.instanceMatrix.needsUpdate = true; mangroveInstanced.crown.instanceMatrix.needsUpdate = true;
+        }
+
+        function updateDynamicVisibility(phase) {
+            // 车辆: phase 0 不可见, phase 1+ 可见
+            cars.forEach(c => { c.visible = phase >= 1; });
+            // 沙滩人群: 逐阶段增加
+            const peopleCounts = [0, 2, 5, 8, 12];
+            beachPeople.forEach((p, i) => { p.visible = i < (peopleCounts[phase] || 0); });
+            // 鱼: 逐阶段增加
+            const fishCounts = [0, 2, 5, 10, 15];
+            fish.forEach((f, i) => { f.visible = i < (fishCounts[phase] || 0); });
+            // 野生动物: 逐阶段增加
+            const wildlifeCounts = [0, 1, 3, 5, 8];
+            wildlife.forEach((w, i) => { w.visible = i < (wildlifeCounts[phase] || 0); });
+        }
+
+        function createMarkers() {
+            const markerData = [
+                { name: '山林核心区', x: -60, z: -60, color: '#10b981', target: 'forest' },
+                { name: '生态公路', x: getRoadCenterX(0), z: 0, color: '#fbbf24', target: 'road' },
+                { name: '红树林湿地', x: 60, z: -40, color: '#14b8a6', target: 'mangrove' },
+                { name: '沙滩海岸', x: 80, z: 60, color: '#fb923c', target: 'beach' }
+            ];
+            const container = document.getElementById('markers-container');
+            markerData.forEach(data => {
+                const el = document.createElement('div'); el.className = 'terrain-marker';
+                el.innerHTML = `<div class="marker-dot" style="background:${data.color};box-shadow:0 0 20px ${data.color}99"></div><div class="marker-label">${data.name}</div>`;
+                el.dataset.x = data.x; el.dataset.z = data.z; el.style.pointerEvents = 'auto'; el.style.cursor = 'pointer';
+                el.addEventListener('click', () => flyToView(data.target));
+                container.appendChild(el);
+                markers.push({ element: el, x: data.x, z: data.z, y: getTerrainHeight(data.x, data.z) + 5 });
+            });
+        }
+
+        // ===== 动态元素：公路上行驶的车辆 =====
+        function createCars() {
+            const carColors = [0xe63946, 0x457b9d, 0xf4a261, 0x2a9d8f];
+            for (let i = 0; i < 4; i++) {
+                const carGroup = new THREE.Group();
+                // 车身
+                const bodyGeo = new THREE.BoxGeometry(2.4, 1.2, 5.0);
+                const bodyMat = new THREE.MeshStandardMaterial({ color: carColors[i], roughness: 0.3, metalness: 0.5 });
+                const body = new THREE.Mesh(bodyGeo, bodyMat);
+                body.position.y = 1.1; body.castShadow = true;
+                carGroup.add(body);
+                // 车顶
+                const roofGeo = new THREE.BoxGeometry(2.0, 0.7, 2.4);
+                const roofMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.4, metalness: 0.3 });
+                const roof = new THREE.Mesh(roofGeo, roofMat);
+                roof.position.set(0, 2.0, -0.3); roof.castShadow = true;
+                carGroup.add(roof);
+                // 车轮
+                const wheelGeo = new THREE.CylinderGeometry(0.7, 0.7, 0.5, 8);
+                const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.8 });
+                [[-1.3, 0.35, 1.7], [1.3, 0.35, 1.7], [-1.3, 0.35, -1.7], [1.3, 0.35, -1.7]].forEach(([wx, wy, wz]) => {
+                    const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+                    wheel.position.set(wx, wy, wz); wheel.rotation.z = Math.PI / 2;
+                    carGroup.add(wheel);
+                });
+                // 荧光指示点
+                const indicatorGeo = new THREE.SphereGeometry(0.6, 4, 4);
+                const indicatorMat = new THREE.MeshBasicMaterial({ color: 0x00bfff });
+                const indicator = new THREE.Mesh(indicatorGeo, indicatorMat);
+                indicator.position.y = 3.5;
+                carGroup.add(indicator);
+                carGroup.userData.indicator = indicator;
+                // 初始位置沿公路
+                const z0 = -90 + i * 45;
+                const x0 = getRoadCenterX(z0);
+                carGroup.position.set(x0, getRoadSurfaceHeight(z0) + 0.6, z0);
+                carGroup.userData = { speed: 8 + Math.random() * 12, direction: i < 2 ? 1 : -1, z: z0 };
+                scene.add(carGroup);
+                cars.push(carGroup);
+            }
+        }
+
+        // ===== 动态元素：沙滩上的游玩人群 =====
+        function createBeachPeople() {
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0xf5c6a0, roughness: 0.7 });
+            const clothesColors = [0xe76f51, 0x2a9d8f, 0xf4a261, 0x264653, 0x6a994e, 0xffb703];
+            const indicatorColors = [0xff6b6b, 0x4ecdc4, 0xffd166, 0x6c5ce7, 0xa8e6cf, 0xff8c42];
+            for (let i = 0; i < 12; i++) {
+                const personGroup = new THREE.Group();
+                // 身体 (放大2.5倍)
+                const bodyGeo = new THREE.CylinderGeometry(0.5, 0.6, 3.0, 6);
+                const bodyMat = new THREE.MeshStandardMaterial({ color: clothesColors[i % clothesColors.length], roughness: 0.6 });
+                const body = new THREE.Mesh(bodyGeo, bodyMat);
+                body.position.y = 1.5; body.castShadow = true;
+                personGroup.add(body);
+                // 头部
+                const headGeo = new THREE.SphereGeometry(0.45, 6, 4);
+                const head = new THREE.Mesh(headGeo, skinMat);
+                head.position.y = 3.3; head.castShadow = true;
+                personGroup.add(head);
+                // 荧光指示点
+                const indGeo = new THREE.SphereGeometry(0.35, 4, 4);
+                const indMat = new THREE.MeshBasicMaterial({ color: indicatorColors[i % indicatorColors.length] });
+                const ind = new THREE.Mesh(indGeo, indMat);
+                ind.position.y = 4.2;
+                personGroup.add(ind);
+                personGroup.userData.indicator = ind;
+                // 放置沙滩区域
+                const px = 65 + Math.random() * 35, pz = 45 + Math.random() * 30;
+                const ph = getTerrainHeight(px, pz);
+                personGroup.position.set(px, ph, pz);
+                personGroup.rotation.y = Math.random() * Math.PI * 2;
+                personGroup.userData = {
+                    baseX: px, baseZ: pz, baseH: ph,
+                    wanderAngle: Math.random() * Math.PI * 2,
+                    wanderTimer: Math.random() * 5,
+                    wanderRadius: 1.5 + Math.random() * 3
+                };
+                personGroup.visible = false; // 初始阶段(植树前)无人
+                scene.add(personGroup);
+                beachPeople.push(personGroup);
+            }
+        }
+
+        // ===== 动态元素：海里的游鱼 =====
+        function createFish() {
+            const fishColors = [0xf4a261, 0xe76f51, 0x2a9d8f, 0x6a994e, 0xffb703, 0x457b9d];
+            for (let i = 0; i < 15; i++) {
+                const fishGroup = new THREE.Group();
+                // 鱼身（放大2.5倍）
+                const bodyGeo = new THREE.SphereGeometry(0.9, 6, 4);
+                bodyGeo.scale(1, 0.4, 2.0);
+                const bodyMat = new THREE.MeshStandardMaterial({ color: fishColors[i % fishColors.length], roughness: 0.3, metalness: 0.2 });
+                const body = new THREE.Mesh(bodyGeo, bodyMat);
+                body.castShadow = true; fishGroup.add(body);
+                // 尾鳍
+                const tailGeo = new THREE.ConeGeometry(0.6, 2.0, 4);
+                const tail = new THREE.Mesh(tailGeo, bodyMat);
+                tail.position.set(0, 0, 1.8); tail.rotation.x = Math.PI / 2;
+                fishGroup.add(tail);
+                // 荧光指示点（浮在水面上方）
+                const indGeo = new THREE.SphereGeometry(0.25, 4, 4);
+                const indMat = new THREE.MeshBasicMaterial({ color: fishColors[i % fishColors.length] });
+                const ind = new THREE.Mesh(indGeo, indMat);
+                ind.position.y = 1.0;
+                fishGroup.add(ind);
+                fishGroup.userData.indicator = ind;
+                // 放置在近海/红树林湿地水域
+                const fx = 40 + Math.random() * 55, fz = -65 + Math.random() * 55;
+                const fy = 0.3 + Math.random() * 0.4;
+                fishGroup.position.set(fx, fy, fz);
+                fishGroup.rotation.y = Math.random() * Math.PI * 2;
+                fishGroup.userData = {
+                    baseY: fy, swimAngle: Math.random() * Math.PI * 2,
+                    swimSpeed: 0.3 + Math.random() * 0.6,
+                    swimRadius: 3 + Math.random() * 8,
+                    baseX: fx, baseZ: fz
+                };
+                fishGroup.visible = false; // 初始阶段水质差
+                scene.add(fishGroup);
+                fish.push(fishGroup);
+            }
+        }
+
+        // ===== 动态元素：森林里的野生动物 =====
+        function createWildlife() {
+            const furColors = [0x8b5e3c, 0xa0522d, 0x6b4226, 0x9c7a4d, 0x7b5b3a, 0xc4956a];
+            for (let i = 0; i < 8; i++) {
+                const animalGroup = new THREE.Group();
+                // 身体（放大2.5倍）
+                const bodyGeo = new THREE.SphereGeometry(1.1, 6, 5);
+                bodyGeo.scale(1.3, 0.8, 1.0);
+                const furMat = new THREE.MeshStandardMaterial({ color: furColors[i % furColors.length], roughness: 0.8 });
+                const body = new THREE.Mesh(bodyGeo, furMat);
+                body.position.y = 1.3; body.castShadow = true;
+                animalGroup.add(body);
+                // 头部
+                const headGeo = new THREE.SphereGeometry(0.55, 5, 4);
+                const head = new THREE.Mesh(headGeo, furMat);
+                head.position.set(0, 2.0, 1.0); head.castShadow = true;
+                animalGroup.add(head);
+                // 耳朵
+                const earGeo = new THREE.ConeGeometry(0.2, 0.5, 4);
+                const earMat = new THREE.MeshStandardMaterial({ color: 0x4a3528, roughness: 0.9 });
+                [-0.3, 0.3].forEach(sx => {
+                    const ear = new THREE.Mesh(earGeo, earMat);
+                    ear.position.set(sx, 2.5, 0.9);
+                    animalGroup.add(ear);
+                });
+                // 四条腿
+                const legGeo = new THREE.CylinderGeometry(0.2, 0.2, 1.2, 5);
+                const legMat = new THREE.MeshStandardMaterial({ color: 0x3a2218, roughness: 0.9 });
+                [[-0.6, 0.5, 0.7], [0.6, 0.5, 0.7], [-0.6, 0.5, -0.7], [0.6, 0.5, -0.7]].forEach(([lx, ly, lz]) => {
+                    const leg = new THREE.Mesh(legGeo, legMat);
+                    leg.position.set(lx, ly, lz);
+                    animalGroup.add(leg);
+                });
+                // 荧光指示点
+                const indGeo = new THREE.SphereGeometry(0.3, 4, 4);
+                const indMat = new THREE.MeshBasicMaterial({ color: 0xff6b6b });
+                const ind = new THREE.Mesh(indGeo, indMat);
+                ind.position.y = 3.2;
+                animalGroup.add(ind);
+                animalGroup.userData.indicator = ind;
+                // 放置在森林区域
+                const ax = -85 + Math.random() * 55, az = -85 + Math.random() * 55;
+                const ah = getTerrainHeight(ax, az);
+                animalGroup.position.set(ax, ah, az);
+                animalGroup.rotation.y = Math.random() * Math.PI * 2;
+                animalGroup.userData = {
+                    baseX: ax, baseZ: az, baseH: ah,
+                    wanderAngle: Math.random() * Math.PI * 2,
+                    wanderTimer: Math.random() * 4,
+                    wanderRadius: 2 + Math.random() * 5,
+                    bobPhase: Math.random() * Math.PI * 2
+                };
+                animalGroup.visible = false; // 初始阶段基本无动物
+                scene.add(animalGroup);
+                wildlife.push(animalGroup);
+            }
+        }
+
+        function flyToView(target) {
+            controls.autoRotate = false; // 点击时暂时关闭自转
+            document.getElementById('btn-rotate').classList.remove('active');
+            
+            const views = {
+                overview: { pos: [120, 100, 120], target: [0, 0, 0] },
+                forest: { pos: [-40, 40, -40], target: [-60, 10, -60] },
+                road: { pos: [35, 25, 35], target: [0, 5, 0] },
+                mangrove: { pos: [80, 30, -20], target: [60, 5, -40] },
+                beach: { pos: [100, 20, 80], target: [80, 0, 60] }
+            };
+            const v = views[target];
+            if (!v) return;
+            gsap.to(camera.position, { x: v.pos[0], y: v.pos[1], z: v.pos[2], duration: 2, ease: 'power3.inOut' });
+            gsap.to(controls.target, { x: v.target[0], y: v.target[1], z: v.target[2], duration: 2, ease: 'power3.inOut' });
+        }
+
+        // UI与阶段切换核心逻辑
+        function setPhase(phase) {
+            if (phase === currentPhase && arguments.length === 1) return;
+            currentPhase = phase;
+            
+            // 更新 UI 样式
+            document.querySelectorAll('.timeline-point').forEach((el, i) => el.classList.toggle('active', i === phase));
+            document.getElementById('timeline-progress').style.width = (phase / 4 * 100) + '%';
+            const indicator = document.getElementById('phase-indicator');
+            indicator.className = phase === 0 ? 'phase-badge phase-before' : 'phase-badge phase-after';
+            indicator.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-current"></span>${phase === 0 ? '植树前' : '生态恢复中'}`;
+            
+            // 动态修改背景天空与雾霾 (越往后天空越蓝，雾气越少)
+            const targetBg = new THREE.Color().lerpColors(new THREE.Color(0x111625), new THREE.Color(0x0a192f), phase / 4);
+            const targetFogDensity = 0.008 - (phase * 0.001);
+            gsap.to(scene.background, { r: targetBg.r, g: targetBg.g, b: targetBg.b, duration: 1.5 });
+            gsap.to(scene.fog.color, { r: targetBg.r, g: targetBg.g, b: targetBg.b, duration: 1.5 });
+            gsap.to(scene.fog, { density: targetFogDensity, duration: 1.5 });
+
+            // 更新 3D 实体
+            updateTerrainColors(phase);
+            updateTreeVisibility(phase);
+            updateMangroveVisibility(phase);
+            updateDynamicVisibility(phase);
+            updateUI(phase);
+        }
+
+        function updateTerrainColors(phase) {
+            if (!terrainMesh) return;
+            const positions = terrainMesh.geometry.attributes.position, colors = terrainMesh.geometry.attributes.color;
+            // 使用 GSAP 平滑过渡颜色
+            const dummyColors = [];
+            for (let i = 0; i < positions.count; i++) {
+                const color = getTerrainColor(positions.getX(i), positions.getZ(i), positions.getY(i), phase);
+                dummyColors.push(color.r, color.g, color.b);
+            }
+            gsap.to(colors.array, {
+                endArray: dummyColors, duration: 1.5,
+                onUpdate: () => { colors.needsUpdate = true; }
+            });
+        }
+
+        function updateUI(phase) {
+            const data = phaseData[phase], prevData = phase > 0 ? phaseData[phase - 1] : null;
+            document.getElementById('stat-vegetation').textContent = data.vegetation + '%';
+            document.getElementById('stat-soil').textContent = data.soil;
+            document.getElementById('stat-bio').textContent = data.bio;
+            document.getElementById('stat-carbon').textContent = data.carbon;
+
+            document.getElementById('phase-details').innerHTML = `
+                <div class="mb-4"><div class="text-xs text-slate-500 mb-1">${data.year}年 · ${data.label}</div><div class="text-sm text-slate-300 leading-relaxed">${data.description}</div></div>
+                <div class="space-y-3">${data.details.map(d => `<div class="flex items-center justify-between py-2 border-b border-slate-700/30 last:border-0"><span class="text-xs text-slate-400">${d.label}</span><div class="flex items-center gap-2"><span class="text-sm font-bold text-slate-200">${d.value}</span>${d.change ? `<span class="growth-indicator ${d.change.includes('+')||d.change.includes('改善')||d.change.includes('根治')?'growth-up':''}">${d.change}</span>` : ''}</div></div>`).join('')}</div>
+            `;
+
+            const metrics = [
+                { label: '植被覆盖率', value: data.vegetation, max: 100, unit: '%', color: '#10b981', prev: prevData ? prevData.vegetation : null },
+                { label: '固碳量', value: parseFloat(data.carbon), max: 20, unit: 't/ha', color: '#38bdf8', prev: prevData ? parseFloat(prevData.carbon) : null },
+                { label: '鸟类种类', value: data.birdSpecies, max: 60, unit: '种', color: '#f59e0b', prev: prevData ? prevData.birdSpecies : null }
+            ];
+            document.getElementById('metrics-container').innerHTML = metrics.map(m => {
+                const pct = (m.value / m.max * 100).toFixed(1), change = m.prev !== null ? (m.value - m.prev) : 0;
+                const changeStr = change > 0 ? `+${change.toFixed(1)}${m.unit}` : change < 0 ? `${change.toFixed(1)}${m.unit}` : '';
+                return `<div><div class="flex items-center justify-between mb-1"><span class="text-xs text-slate-400">${m.label}</span><div class="flex items-center gap-2"><span class="text-xs font-bold" style="color:${m.color}">${m.unit}</span>${changeStr ? `<span class="growth-indicator ${change>0?'growth-up':'growth-down'}">${changeStr}</span>` : ''}</div></div><div class="metric-bar"><div class="metric-bar-fill" style="width:${pct}%;background:${m.color}"></div></div></div>`;
+            }).join('');
+
+            document.getElementById('photo-gallery').innerHTML = data.photos.map((p, i) => {
+                const tagColor = TAG_COLORS[p.tag] || '#64748b';
+                return `
+                <div class="photo-card" onclick="openPhotoLightbox(${i})">
+                    <img class="photo-thumb" src="${p.img}" alt="${p.title}" loading="lazy" onerror="if(!this.dataset.retry){this.dataset.retry='1';this.src='https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=480&h=288&fit=crop&q=80'}else{this.onerror=null;this.style.background='linear-gradient(135deg,#1e293b,#0f172a)';this.style.minHeight='108px';this.style.display='flex';this.style.alignItems='center';this.style.justifyContent='center';this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2280%22 height=%2260%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2394a3b8%22 stroke-width=%221%22%3E%3Cpath d=%22M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z%22/%3E%3C/svg%3E'}">
+                    <div class="photo-overlay"></div>
+                    <div class="absolute bottom-0 left-0 right-0 p-3 pointer-events-none">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <span class="text-sm font-bold text-white truncate">${p.title}</span>
+                            <span class="photo-tag shrink-0" style="background:${tagColor}22;color:${tagColor};border:1px solid ${tagColor}44">${p.tag}</span>
+                        </div>
+                        <div class="text-[11px] text-slate-300/80 truncate">${p.desc}</div>
+                        <div class="flex items-center gap-3 mt-1.5 text-[10px] text-slate-400">
+                            <span>${p.date}</span>
+                            <span>${p.location}</span>
+                        </div>
+                    </div>
+                </div>`;
+            }).join('');
+            document.getElementById('photo-count').textContent = data.photos.length + ' 张 · ' + data.year;
+        }
+
+        function openPhotoLightbox(index) {
+            lightboxPhotoIndex = index;
+            updateLightboxContent();
+            document.getElementById('photo-lightbox').classList.add('active');
+        }
+
+        function closePhotoLightbox() {
+            document.getElementById('photo-lightbox').classList.remove('active');
+        }
+
+        function navigatePhoto(dir) {
+            const photos = phaseData[currentPhase].photos;
+            lightboxPhotoIndex = (lightboxPhotoIndex + dir + photos.length) % photos.length;
+            updateLightboxContent();
+        }
+
+        function updatePhotoUrl(url, w, h) {
+            const u = new URL(url);
+            u.searchParams.set('w', w);
+            u.searchParams.set('h', h);
+            return u.toString();
+        }
+
+        function updateLightboxContent() {
+            const p = phaseData[currentPhase].photos[lightboxPhotoIndex];
+            const tagColor = TAG_COLORS[p.tag] || '#64748b';
+            lightboxTarget = p.target;
+
+            const imgEl = document.getElementById('lightbox-img');
+            const wrapEl = imgEl.parentElement;
+
+            // 清除旧的状态元素
+            const oldLoader = wrapEl.querySelector('.lightbox-loading');
+            const oldError = wrapEl.querySelector('.lightbox-img-error');
+            if (oldLoader) oldLoader.remove();
+            if (oldError) oldError.remove();
+
+            // 创建加载指示器
+            const loader = document.createElement('div');
+            loader.className = 'lightbox-loading';
+            loader.innerHTML = '<div class="lightbox-loading-spinner"></div>';
+            wrapEl.appendChild(loader);
+
+            const smallUrl = p.img;
+            const largeUrl = updatePhotoUrl(smallUrl, 1200, 720);
+
+            // 先绑定处理器再设置 src（避免竞态：404 在 onerror 绑定前触发）
+            imgEl.onload = function() {
+                if (loader) { loader.style.opacity = '0'; setTimeout(function() { if (loader.parentNode) loader.remove(); }, 300); }
+            };
+            imgEl.onerror = function() {
+                if (this.src === largeUrl && smallUrl !== largeUrl) {
+                    // 大图失败，回退到缩略图尺寸
+                    this.src = smallUrl;
+                } else {
+                    // 缩略图也失败，显示错误占位
+                    this.style.display = 'none';
+                    if (loader) loader.remove();
+                    const errEl = document.createElement('div');
+                    errEl.className = 'lightbox-img-error';
+                    errEl.innerHTML = '<svg style="width:48px;height:48px;margin-bottom:12px;opacity:0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg><span>图片无法加载</span>';
+                    wrapEl.appendChild(errEl);
+                    this.onerror = null;
+                }
+            };
+            imgEl.style.display = 'block';
+            imgEl.src = largeUrl;
+
+            document.getElementById('lightbox-title').textContent = p.title;
+            document.getElementById('lightbox-desc').textContent = p.desc;
+            const tagEl = document.getElementById('lightbox-tag');
+            tagEl.textContent = p.tag;
+            tagEl.style.background = tagColor + '22';
+            tagEl.style.color = tagColor;
+            tagEl.style.border = '1px solid ' + tagColor + '44';
+            document.getElementById('lightbox-date').innerHTML = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>${p.date}`;
+            document.getElementById('lightbox-location').innerHTML = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/></svg>${p.location}`;
+            document.getElementById('lightbox-coord').innerHTML = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg>${p.coord}`;
+        }
+
+        function flyToViewFromLightbox() {
+            if (lightboxTarget) { closePhotoLightbox(); flyToView(lightboxTarget); }
+        }
+
+        // 交互开关功能
+        function toggleAutoPlay() {
+            isAutoPlaying = !isAutoPlaying;
+            const btn = document.getElementById('btn-play');
+            if (isAutoPlaying) {
+                btn.classList.add('active');
+                btn.innerHTML = `<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zM7 8a1 1 0 012 0v4a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v4a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd"/></svg> 停止`;
+                playInterval = setInterval(() => { setPhase((currentPhase + 1) % 5); }, 3000); // 每3秒演化一年
+            } else {
+                btn.classList.remove('active');
+                btn.innerHTML = `<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"/></svg> 演化`;
+                clearInterval(playInterval);
+            }
+        }
+
+        function toggleRotate() {
+            controls.autoRotate = !controls.autoRotate;
+            const btn = document.getElementById('btn-rotate');
+            controls.autoRotate ? btn.classList.add('active') : btn.classList.remove('active');
+        }
+
+        function setupEventListeners() {
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+            window.addEventListener('keydown', (e) => {
+                const lb = document.getElementById('photo-lightbox');
+                if (!lb.classList.contains('active')) return;
+                if (e.key === 'Escape') closePhotoLightbox();
+                if (e.key === 'ArrowLeft') navigatePhoto(-1);
+                if (e.key === 'ArrowRight') navigatePhoto(1);
+            });
+        }
+
+        // 渲染循环
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+
+            // 水面波动动画
+            if (waterMesh) waterMesh.position.y = 0.2 + Math.sin(clock.getElapsedTime() * 0.5) * 0.1;
+
+            // 生态粒子动画 (只在有绿化的阶段显现)
+            if (particleSystem) {
+                const positions = particleSystem.geometry.attributes.position.array;
+                const velocities = particleSystem.userData.velocities;
+                const targetOpacity = currentPhase > 1 ? (currentPhase - 1) * 0.2 : 0;
+                particleSystem.material.opacity += (targetOpacity - particleSystem.material.opacity) * 0.05;
+                for (let i = 0; i < positions.length / 3; i++) {
+                    positions[i * 3] += velocities[i].x;
+                    positions[i * 3 + 1] += velocities[i].y;
+                    positions[i * 3 + 2] += velocities[i].z;
+                    if (positions[i * 3 + 1] > 40) positions[i * 3 + 1] = 0;
+                    if (positions[i * 3] > 100) positions[i * 3] = -100;
+                    if (positions[i * 3] < -100) positions[i * 3] = 100;
+                    if (positions[i * 3 + 2] > 100) positions[i * 3 + 2] = -100;
+                    if (positions[i * 3 + 2] < -100) positions[i * 3 + 2] = 100;
+                }
+                particleSystem.geometry.attributes.position.needsUpdate = true;
+            }
+
+            // 车辆行驶动画
+            const dt = Math.min(clock.getDelta(), 0.1);
+            cars.forEach(car => {
+                const ud = car.userData;
+                ud.z += ud.speed * dt * ud.direction;
+                if (ud.z > 95) ud.z = -95;
+                if (ud.z < -95) ud.z = 95;
+                const cx = getRoadCenterX(ud.z);
+                const ch = getRoadSurfaceHeight(ud.z) + 0.6;
+                car.position.set(cx, ch, ud.z);
+                // 车头朝向
+                const nextZ = ud.z + 0.5 * ud.direction;
+                const nx = getRoadCenterX(nextZ);
+                car.rotation.y = Math.atan2(ud.direction * (nx - cx), 0.5);
+            });
+
+            // 沙滩人群动画
+            const t = clock.getElapsedTime();
+            beachPeople.forEach((p, i) => {
+                if (!p.visible) return;
+                const ud = p.userData;
+                ud.wanderTimer += dt;
+                if (ud.wanderTimer > 3 + Math.random() * 0.1) {
+                    ud.wanderTimer = 0;
+                    ud.wanderAngle += (Math.random() - 0.5) * 1.5;
+                }
+                const dx = Math.cos(ud.wanderAngle) * ud.wanderRadius * 0.3;
+                const dz = Math.sin(ud.wanderAngle) * ud.wanderRadius * 0.3;
+                const nx = ud.baseX + dx, nz = ud.baseZ + dz;
+                const nh = getTerrainHeight(nx, nz);
+                p.position.set(nx, nh, nz);
+                p.rotation.y += (ud.wanderAngle - p.rotation.y) * 0.1;
+            });
+
+            // 鱼游动画
+            fish.forEach(f => {
+                if (!f.visible) return;
+                const ud = f.userData;
+                ud.swimAngle += ud.swimSpeed * dt;
+                const dx = Math.cos(ud.swimAngle) * ud.swimRadius;
+                const dz = Math.sin(ud.swimAngle) * ud.swimRadius;
+                f.position.set(ud.baseX + dx, ud.baseY + Math.sin(t * 2 + ud.baseX) * 0.15, ud.baseZ + dz);
+                f.rotation.y = ud.swimAngle + Math.PI / 2;
+            });
+
+            // 野生动物动画
+            wildlife.forEach(w => {
+                if (!w.visible) return;
+                const ud = w.userData;
+                ud.wanderTimer += dt;
+                if (ud.wanderTimer > 4 + Math.random() * 0.05) {
+                    ud.wanderTimer = 0;
+                    ud.wanderAngle += (Math.random() - 0.5) * 2;
+                }
+                const dx = Math.cos(ud.wanderAngle) * ud.wanderRadius * 0.25;
+                const dz = Math.sin(ud.wanderAngle) * ud.wanderRadius * 0.25;
+                const nx = ud.baseX + dx, nz = ud.baseZ + dz;
+                const nh = getTerrainHeight(nx, nz);
+                w.position.set(nx, nh + Math.sin(t * 3 + ud.bobPhase) * 0.08, nz);
+                w.rotation.y += (ud.wanderAngle - w.rotation.y) * 0.08;
+            });
+
+            // 更新 3D 标点位置
+            markers.forEach(m => {
+                const pos = new THREE.Vector3(m.x, m.y, m.z).project(camera);
+                if (pos.z < 1) { m.element.style.left = (pos.x * 0.5 + 0.5) * window.innerWidth + 'px'; m.element.style.top = (-pos.y * 0.5 + 0.5) * window.innerHeight + 'px'; m.element.style.opacity = '1'; }
+                else { m.element.style.opacity = '0'; }
+            });
+
+            // 简易 FPS 计算
+            frames++;
+            const time = performance.now();
+            if (time >= lastTime + 1000) { document.getElementById('fps-counter').textContent = Math.round((frames * 1000) / (time - lastTime)) + ' FPS'; frames = 0; lastTime = time; }
+            
+            const now = new Date();
+            document.getElementById('time-display').textContent = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>

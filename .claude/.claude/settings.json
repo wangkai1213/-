@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node -e ' *)",
+      "Bash(rm -rf /d/AI文档/录屏手势软件)"
+    ],
+    "additionalDirectories": [
+      "D:\\AI文档\\录屏手势软件"
+    ]
+  }
+}

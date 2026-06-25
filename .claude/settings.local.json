@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 -c \"import docx2txt; print\\(docx2txt.process\\('11-2-需求规格说明书.docx'\\)\\)\")",
+      "Bash(python3 -c ' *)",
+      "Bash(python3 -c \"import docx; doc = docx.Document\\('11-2-需求规格说明书.docx'\\); [print\\(p.text\\) for p in doc.paragraphs]\")",
+      "Bash(pip list *)",
+      "Bash(pip install *)",
+      "Bash(python3 -m pip install python-docx -q)",
+      "Bash(pandoc -f docx -t plain \"11-2-需求规格说明书.docx\")",
+      "Bash(py --version)",
+      "Bash(/c/Users/GT14/AppData/Local/Microsoft/WindowsApps/python *)",
+      "Bash(unzip -l temp_docx.zip)",
+      "Bash(unzip -p temp_docx.zip word/document.xml)"
+    ]
+  }
+}
